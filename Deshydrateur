@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Déshydrateur — Télécommande</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mqtt/4.3.7/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg:      #1a1208;
+    --surface: #241a0d;
+    --amber:   #e07b00;
+    --amber2:  #ffaa33;
+    --cool:    #4ab5c4;
+    --text:    #f0e8d8;
+    --muted:   #7a6a55;
+    --danger:  #d94f3a;
+    --ok:      #44cc66;
+    --radius:  10px;
+    --mono:    'Courier New', monospace;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    min-height: 100dvh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 1rem;
+  }
+
+  header {
+    width: 100%; max-width: 480px;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: .75rem 0 1.25rem;
+    border-bottom: 1px solid #3a2a10;
+    margin-bottom: 1.25rem;
+  }
+  .logo { font-size: 1.1rem; font-weight: 700; letter-spacing: .08em; color: var(--amber2); }
+  .logo span { color: var(--muted); font-weight: 400; }
+  .status-pill {
+    display: flex; align-items: center; gap: .45rem;
+    font-size: .68rem; font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--muted);
+  }
+  #dot {
+    width: 9px; height: 9px; border-radius: 50%;
+    background: var(--muted); flex-shrink: 0;
+    transition: background .3s;
+  }
+  #dot.on  { background: var(--ok);     box-shadow: 0 0 6px var(--ok); }
+  #dot.err { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+
+  main { width: 100%; max-width: 480px; }
+
+  #badge-etat {
+    display: inline-block;
+    font-size: .7rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+    padding: .25rem .75rem; border-radius: 20px;
+    background: var(--surface); color: var(--muted); border: 1px solid #3a2a10;
+    margin-bottom: 1.25rem;
+  }
+  #badge-etat.sechage     { color: var(--amber2); border-color: var(--amber); }
+  #badge-etat.pause_sonde { color: var(--danger);  border-color: var(--danger); }
+  #badge-etat.termine     { color: var(--ok);      border-color: var(--ok); }
+
+  .alert {
+    background: #2a0d08; border: 1px solid var(--danger);
+    border-radius: var(--radius); padding: .85rem 1rem;
+    font-size: .82rem; color: var(--danger);
+    margin-bottom: 1.25rem; display: none;
+  }
+  .alert.visible { display: block; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; margin-bottom: 1.25rem; }
+  .tile {
+    background: var(--surface); border: 1px solid #3a2a10;
+    border-radius: var(--radius); padding: .9rem 1rem;
+  }
+  .tile-label {
+    font-size: .63rem; font-weight: 700; letter-spacing: .12em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: .35rem;
+  }
+  .tile-val { font-family: var(--mono); font-size: 1.55rem; font-weight: 700; }
+  .tile-val.amber { color: var(--amber2); }
+  .tile-val.cool  { color: var(--cool); }
+
+  .timer-block {
+    background: var(--surface); border: 1px solid #3a2a10;
+    border-radius: var(--radius); padding: 1rem 1.25rem;
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 1.25rem;
+  }
+  .timer-label { font-size: .63rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-bottom: .2rem; }
+  #temps-restant { font-family: var(--mono); font-size: 2rem; font-weight: 700; color: var(--amber2); }
+  .pid-wrap { flex: 1; margin-left: 1.5rem; }
+  .pid-bg { height: 6px; background: #3a2a10; border-radius: 3px; overflow: hidden; }
+  .pid-fill { height: 100%; background: linear-gradient(90deg, var(--amber), var(--amber2)); border-radius: 3px; transition: width .6s; }
+  .pid-label { font-size: .7rem; color: var(--muted); margin-top: .3rem; text-align: right; }
+
+  .strip {
+    background: var(--surface); border: 1px solid #3a2a10;
+    border-radius: var(--radius); padding: .7rem 1rem;
+    font-size: .8rem; color: var(--muted); margin-bottom: 1.5rem;
+  }
+  .strip strong { color: var(--amber2); font-size: 1rem; }
+
+  .card {
+    background: var(--surface); border: 1px solid #3a2a10;
+    border-radius: var(--radius); padding: 1.1rem; margin-bottom: 1.25rem;
+  }
+  .card-title {
+    font-size: .68rem; font-weight: 700; letter-spacing: .12em;
+    text-transform: uppercase; color: var(--muted); margin-bottom: .9rem;
+  }
+  .field { margin-bottom: .8rem; }
+  label { display: block; font-size: .72rem; color: var(--muted); margin-bottom: .3rem; }
+  select, input[type="number"] {
+    width: 100%; padding: .55rem .75rem;
+    background: var(--bg); color: var(--text);
+    border: 1px solid #3a2a10; border-radius: 6px;
+    font-size: .95rem; appearance: none; -webkit-appearance: none;
+  }
+  select:focus, input[type="number"]:focus { outline: none; border-color: var(--amber); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+
+  .btn {
+    display: block; width: 100%; padding: .85rem;
+    border: none; border-radius: var(--radius);
+    font-size: .95rem; font-weight: 700; letter-spacing: .05em;
+    cursor: pointer; transition: opacity .15s, transform .1s;
+  }
+  .btn:active { transform: scale(.97); }
+  .btn:disabled { opacity: .35; cursor: not-allowed; }
+  .btn-start { background: var(--amber); color: #1a1208; margin-bottom: .6rem; }
+  .btn-stop  { background: transparent; color: var(--danger); border: 1px solid var(--danger); }
+
+  .msg { font-size: .75rem; text-align: center; margin-top: .6rem; min-height: 1.1em; color: var(--muted); }
+  .msg.ok  { color: var(--ok); }
+  .msg.err { color: var(--danger); }
+
+  footer {
+    margin-top: 2rem; font-size: .65rem; color: var(--muted);
+    text-align: center; width: 100%; max-width: 480px;
+    padding-top: 1rem; border-top: 1px solid #3a2a10;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">DÉSHY<span>·CTRL</span></div>
+  <div class="status-pill">
+    <div id="dot"></div>
+    <span id="conn-label">Connexion…</span>
+  </div>
+</header>
+
+<main>
+  <div id="badge-etat">—</div>
+
+  <div class="alert" id="alert-sonde">
+    ⚠️ Sonde DS18B20 absente — chauffage suspendu. Reprise automatique à la reconnexion.
+  </div>
+
+  <!-- Données live -->
+  <div id="live-block" style="display:none">
+    <div class="grid">
+      <div class="tile"><div class="tile-label">Température</div><div class="tile-val amber" id="val-temp">—</div></div>
+      <div class="tile"><div class="tile-label">Humidité</div><div class="tile-val cool" id="val-hum">—</div></div>
+    </div>
+    <div class="timer-block">
+      <div>
+        <div class="timer-label">Temps restant</div>
+        <div id="temps-restant">--:--:--</div>
+      </div>
+      <div class="pid-wrap">
+        <div class="pid-bg"><div class="pid-fill" id="pid-fill"></div></div>
+        <div class="pid-label" id="pid-label">—</div>
+      </div>
+    </div>
+    <div class="strip" id="strip">—</div>
+  </div>
+
+  <!-- Formulaire -->
+  <div class="card" id="form-card">
+    <div class="card-title">Configurer un cycle</div>
+    <div class="field">
+      <label>Aliment</label>
+      <select id="sel-aliment" onchange="prefill()">
+        <option value="0">Tomate — 55 °C / 6 h</option>
+        <option value="1">Poisson — 65 °C / 8 h</option>
+        <option value="2">Fruits — 50 °C / 5 h</option>
+      </select>
+    </div>
+    <div class="row2">
+      <div class="field">
+        <label>Température (°C)</label>
+        <input type="number" id="inp-temp" min="30" max="90" value="55">
+      </div>
+      <div class="field">
+        <label>Durée</label>
+        <div class="row2">
+          <input type="number" id="inp-h" min="0" max="12" value="6" placeholder="h">
+          <input type="number" id="inp-m" min="0" max="59" value="0" placeholder="min">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <button class="btn btn-start" id="btn-start" onclick="cmdStart()" disabled>▶ DÉMARRER</button>
+  <button class="btn btn-stop"  id="btn-stop"  onclick="cmdStop()"  disabled>■ ARRÊTER</button>
+  <div class="msg" id="msg"></div>
+</main>
+
+<footer>
+  Connecté via MQTT · broker.emqx.io · topic <code>deshy/douanla</code>
+</footer>
+
+<script>
+const BROKER   = 'wss://broker.emqx.io:8084/mqtt';
+const TOPIC_ST = 'deshy/douanla/status';
+const TOPIC_CM = 'deshy/douanla/cmd';
+const TOPIC_NO = 'deshy/douanla/notif';
+
+const defaults = [
+  { nom:'TOMATE',  temp:55, h:6, m:0 },
+  { nom:'POISSON', temp:65, h:8, m:0 },
+  { nom:'FRUITS',  temp:50, h:5, m:0 }
+];
+
+let client, actif = false;
+
+function connect() {
+  client = mqtt.connect(BROKER, {
+    clientId: 'deshy_web_' + Math.random().toString(16).slice(2, 8),
+    clean: true,
+    reconnectPeriod: 3000
+  });
+
+  client.on('connect', () => {
+    setConn(true);
+    client.subscribe([TOPIC_ST, TOPIC_NO]);
+    sendCmd({ cmd: 'status' });
+  });
+
+  client.on('close',   () => setConn(false));
+  client.on('offline', () => setConn(false));
+
+  client.on('message', (topic, payload) => {
+    try {
+      const d = JSON.parse(payload.toString());
+      if (topic === TOPIC_ST) renderStatus(d);
+    } catch(e) {}
+  });
+}
+
+function setConn(ok) {
+  document.getElementById('dot').className        = ok ? 'on' : 'err';
+  document.getElementById('conn-label').textContent = ok ? 'Connecté' : 'Reconnexion…';
+  if (!ok) {
+    document.getElementById('btn-start').disabled = true;
+    document.getElementById('btn-stop').disabled  = true;
+  }
+}
+
+function renderStatus(d) {
+  const badge = document.getElementById('badge-etat');
+  const labels = {
+    menu:'En attente', sechage:'Séchage en cours',
+    configuration:'Configuration', pause_sonde:'⚠ Sonde absente', termine:'Séchage terminé'
+  };
+  badge.textContent = labels[d.etat] || d.etat;
+  badge.className   = d.etat;
+
+  document.getElementById('alert-sonde').className =
+    d.etat === 'pause_sonde' ? 'alert visible' : 'alert';
+
+  actif = (d.etat === 'sechage' || d.etat === 'pause_sonde');
+  document.getElementById('live-block').style.display = actif ? '' : 'none';
+  document.getElementById('form-card').style.display  = actif ? 'none' : '';
+  document.getElementById('btn-start').disabled = actif;
+  document.getElementById('btn-stop').disabled  = !actif;
+
+  if (actif) {
+    document.getElementById('val-temp').textContent = d.temp.toFixed(1) + ' °C';
+    document.getElementById('val-hum').textContent  = d.humidite.toFixed(0) + ' %';
+    document.getElementById('temps-restant').textContent = d.resteFormate;
+    document.getElementById('strip').innerHTML =
+      'Aliment : <strong>' + d.aliment + '</strong>' +
+      ' &nbsp;·&nbsp; Consigne <strong>' + d.consigne + ' °C</strong>';
+    document.getElementById('pid-fill').style.width = d.pid + '%';
+    document.getElementById('pid-label').textContent = 'Puissance ' + d.pid + ' %';
+  }
+
+  if (d.etat === 'termine') {
+    document.getElementById('btn-start').disabled = false;
+  }
+}
+
+function prefill() {
+  const d = defaults[+document.getElementById('sel-aliment').value];
+  document.getElementById('inp-temp').value = d.temp;
+  document.getElementById('inp-h').value    = d.h;
+  document.getElementById('inp-m').value    = d.m;
+}
+
+function sendCmd(obj) {
+  if (client && client.connected) client.publish(TOPIC_CM, JSON.stringify(obj));
+}
+
+function cmdStart() {
+  const aliment = +document.getElementById('sel-aliment').value;
+  const temp    = +document.getElementById('inp-temp').value;
+  const heures  = +document.getElementById('inp-h').value;
+  const minutes = +document.getElementById('inp-m').value;
+  if (temp < 30 || temp > 90)       { showMsg('Température hors plage (30–90 °C)', 'err'); return; }
+  if (heures === 0 && minutes === 0) { showMsg('Durée nulle', 'err'); return; }
+  sendCmd({ cmd:'start', aliment, temp, heures, minutes });
+  showMsg('Commande envoyée…', 'ok');
+}
+
+function cmdStop() {
+  if (confirm('Arrêter le cycle en cours ?')) {
+    sendCmd({ cmd:'stop' });
+    showMsg('Arrêt envoyé…', 'ok');
+  }
+}
+
+function showMsg(t, cls) {
+  const m = document.getElementById('msg');
+  m.textContent = t; m.className = 'msg ' + cls;
+  setTimeout(() => { m.textContent = ''; m.className = 'msg'; }, 3000);
+}
+
+connect();
+</script>
+</body>
+</html>
